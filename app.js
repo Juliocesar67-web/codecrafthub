@@ -36,6 +36,7 @@ function generateId() {
   return Date.now().toString();
 }
 
+console.log("Added feature a");
 app.post("/api/courses", (req, res) => {
   const { name, description, targetDate, status } = req.body;
   // ── Validation ──────────────────────────────────────────────────────────────
