@@ -213,6 +213,7 @@ app.get("/courses/search", (req, res) => {
   });
 });
 
+console.log("Test rebase");
 app.listen(PORT, () => {
   console.log(`
     ╔══════════════════════════════════════╗
