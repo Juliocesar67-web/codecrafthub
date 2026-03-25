@@ -4,6 +4,8 @@ const path = require("path");
 
 const app = express();
 
+const cors = require("cors");
+
 // Configuration
 const DATA_FILE = path.join(__dirname, "courses.json");
 const PORT = 5000;
@@ -11,6 +13,7 @@ const PORT = 5000;
 // Middleware to parse JSON request bodies
 app.use(express.json());
 
+app.use(cors());
 // Helper function to load courses from JSON file
 function loadCourses() {
   if (!fs.existsSync(DATA_FILE)) {
