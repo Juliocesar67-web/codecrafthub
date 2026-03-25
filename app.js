@@ -3,233 +3,263 @@ const fs = require("fs");
 const path = require("path");
 
 const app = express();
-const PORT = process.env.PORT || 3000;
 
+// Configuration
 const DATA_FILE = path.join(__dirname, "courses.json");
-const VALID_STATUSES = ["Not Started", "In Progress", "Completed"];
+const PORT = 5000;
 
-if (!fs.existsSync(DATA_FILE)) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify({}, null, 2), "utf-8");
+// Middleware to parse JSON request bodies
+app.use(express.json());
+
+// Helper function to load courses from JSON file
+function loadCourses() {
+  if (!fs.existsSync(DATA_FILE)) {
+    fs.writeFileSync(DATA_FILE, JSON.stringify([], null, 2));
+    return [];
+  }
+
+  try {
+    const data = fs.readFileSync(DATA_FILE, "utf8");
+    return JSON.parse(data);
+  } catch (error) {
+    console.error("Error loading courses:", error);
+    return [];
+  }
 }
 
-console.log("feature B added");
-app.use(express.json()); // Parse incoming JSON request bodies
-
-function readCourses() {
-  const raw = fs.readFileSync(DATA_FILE, "utf-8");
-  return JSON.parse(raw); // Parse the JSON string into a JavaScript array
+// Helper function to save courses to JSON file
+function saveCourses(courses) {
+  try {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(courses, null, 2));
+    return true;
+  } catch (error) {
+    console.error("Error saving courses:", error);
+    return false;
+  }
 }
 
-/**
- * Writes the courses array back to the JSON file.
- * Uses pretty-printing (2-space indent) so the file stays human-readable.
- */
-function writeCourses(courses) {
-  fs.writeFileSync(DATA_FILE, JSON.stringify(courses, null, 2), "utf-8");
+// Get next available ID
+function getNextId(courses) {
+  if (courses.length === 0) {
+    return 1;
+  }
+  return Math.max(...courses.map((c) => c.id)) + 1;
 }
 
-/**
- * Generates a simple unique ID based on the current timestamp.
- * Good enough for a local JSON-file store — no library needed.
- */
-function generateId() {
-  return Date.now().toString();
-}
-
-console.log("Added feature a");
-app.post("/api/courses", (req, res) => {
-  const { name, description, targetDate, status } = req.body;
-  // ── Validation ──────────────────────────────────────────────────────────────
-  const errors = [];
-
-  if (!name || name.trim() === "") {
-    errors.push("'name' is required");
-  }
-  if (!description || description.trim() === "") {
-    errors.push("'description' is required");
-  }
-  if (!targetDate) {
-    errors.push("'targetDate' is required (format: YYYY-MM-DD)");
-  } else if (isNaN(Date.parse(targetDate))) {
-    errors.push("'targetDate' must be a valid date (format: YYYY-MM-DD)");
-  }
-  if (status && !VALID_STATUSES.includes(status)) {
-    errors.push(`'status' must be one of: ${VALID_STATUSES.join(", ")}`);
-  }
-
-  if (errors.length > 0) {
-    return res
-      .status(400)
-      .json({ error: "Validation failed", details: errors });
-  }
-
-  // ── Build & save new course ─────────────────────────────────────────────────
-  const newCourse = {
-    id: generateId(),
-    name: name.trim(),
-    description: description.trim(),
-    target_date: targetDate, // if you prefer snake_case
-    status: status || "Not Started",
-    created_at: new Date().toISOString(),
-  };
-  const courses = readCourses();
-  courses.push(newCourse);
-  writeCourses(courses);
-
-  // 201 Created is the correct status code when a new resource is created
-  res.status(201).json(newCourse);
-});
-
+// GET all courses
 app.get("/api/courses", (req, res) => {
-  let courses = readCourses();
-  res.json({
-    total: courses.length,
-    courses,
-  });
+  try {
+    const courses = loadCourses();
+    res.status(200).json({
+      success: true,
+      count: courses.length,
+      courses: courses,
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: `Failed to retrieve courses: ${error.message}`,
+    });
+  }
 });
 
-// ── GET /courses/:id ──────────────────────────────────────────────────────────
-// Returns a single course by its ID
+// GET specific course
 app.get("/api/courses/:id", (req, res) => {
-  const courses = readCourses();
-  const course = courses.find((c) => c.id === req.params.id);
+  try {
+    const courseId = parseInt(req.params.id);
+    const courses = loadCourses();
+    const course = courses.find((c) => c.id === courseId);
 
-  if (!course) {
-    return res.status(404).json({ error: "Course not found" });
+    if (course) {
+      res.status(200).json({
+        success: true,
+        course: course,
+      });
+    } else {
+      res.status(404).json({
+        success: false,
+        error: `Course with ID ${courseId} not found`,
+      });
+    }
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: `Failed to retrieve course: ${error.message}`,
+    });
   }
-
-  res.json(course);
 });
 
-// ── PUT /courses/:id ──────────────────────────────────────────────────────────
-// Replaces an entire course record (full update)
-// All fields must be supplied (name, description, targetDate, status)
-app.put("/courses/:id", (req, res) => {
-  const courses = readCourses();
-  const index = courses.findIndex((c) => c.id === req.params.id);
+// POST new course
+app.post("/api/courses", (req, res) => {
+  try {
+    const data = req.body;
 
-  if (index === -1) {
-    return res.status(404).json({ error: "Course not found" });
+    if (!data || Object.keys(data).length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No data provided",
+      });
+    }
+
+    // Validate required fields
+    const requiredFields = ["name", "description", "target_date", "status"];
+    const missingFields = requiredFields.filter((field) => !data[field]);
+
+    if (missingFields.length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: `Missing required fields: ${missingFields.join(", ")}`,
+      });
+    }
+
+    // Validate status
+    const validStatuses = ["Not Started", "In Progress", "Completed"];
+    if (!validStatuses.includes(data.status)) {
+      return res.status(400).json({
+        success: false,
+        error: `Status must be one of: ${validStatuses.join(", ")}`,
+      });
+    }
+
+    const courses = loadCourses();
+
+    const newCourse = {
+      id: getNextId(courses),
+      name: data.name,
+      description: data.description,
+      target_date: data.target_date,
+      status: data.status,
+      created_at: new Date().toISOString().replace("T", " ").substring(0, 19),
+    };
+
+    courses.push(newCourse);
+
+    if (saveCourses(courses)) {
+      res.status(201).json({
+        success: true,
+        message: "Course added successfully",
+        course: newCourse,
+      });
+    } else {
+      res.status(500).json({
+        success: false,
+        error: "Failed to save course",
+      });
+    }
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: `Failed to add course: ${error.message}`,
+    });
   }
-
-  const { name, description, targetDate, status } = req.body;
-
-  // ── Validation ──────────────────────────────────────────────────────────────
-  const errors = [];
-
-  if (!name || name.trim() === "") errors.push("'name' is required");
-  if (!description || description.trim() === "")
-    errors.push("'description' is required");
-  if (!targetDate) {
-    errors.push("'targetDate' is required");
-  } else if (isNaN(Date.parse(targetDate))) {
-    errors.push("'targetDate' must be a valid date (YYYY-MM-DD)");
-  }
-  if (!status) {
-    errors.push("'status' is required");
-  } else if (!VALID_STATUSES.includes(status)) {
-    errors.push(`'status' must be one of: ${VALID_STATUSES.join(", ")}`);
-  }
-
-  if (errors.length > 0) {
-    return res
-      .status(400)
-      .json({ error: "Validation failed", details: errors });
-  }
-
-  // Preserve the original id and createdAt, update everything else
-  courses[index] = {
-    ...courses[index],
-    name: name.trim(),
-    description: description.trim(),
-    targetDate,
-    status,
-    updatedAt: new Date().toISOString(),
-  };
-
-  writeCourses(courses);
-  res.json(courses[index]);
 });
 
-// ── DELETE /courses/:id ───────────────────────────────────────────────────────
-// Permanently removes a course by ID
-app.delete("/courses/:id", (req, res) => {
-  const courses = readCourses();
-  const index = courses.findIndex((c) => c.id === req.params.id);
+// PUT update course
+app.put("/api/courses/:id", (req, res) => {
+  try {
+    const courseId = parseInt(req.params.id);
+    const data = req.body;
 
-  if (index === -1) {
-    return res.status(404).json({ error: "Course not found" });
+    if (!data || Object.keys(data).length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: "No data provided",
+      });
+    }
+
+    const courses = loadCourses();
+    const courseIndex = courses.findIndex((c) => c.id === courseId);
+
+    if (courseIndex === -1) {
+      return res.status(404).json({
+        success: false,
+        error: `Course with ID ${courseId} not found`,
+      });
+    }
+
+    // Validate status if being updated
+    if (data.status) {
+      const validStatuses = ["Not Started", "In Progress", "Completed"];
+      if (!validStatuses.includes(data.status)) {
+        return res.status(400).json({
+          success: false,
+          error: `Status must be one of: ${validStatuses.join(", ")}`,
+        });
+      }
+    }
+
+    // Update course fields
+    const course = courses[courseIndex];
+    if (data.name) course.name = data.name;
+    if (data.description) course.description = data.description;
+    if (data.target_date) course.target_date = data.target_date;
+    if (data.status) course.status = data.status;
+
+    courses[courseIndex] = course;
+
+    if (saveCourses(courses)) {
+      res.status(200).json({
+        success: true,
+        message: "Course updated successfully",
+        course: course,
+      });
+    } else {
+      res.status(500).json({
+        success: false,
+        error: "Failed to save changes",
+      });
+    }
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: `Failed to update course: ${error.message}`,
+    });
   }
-
-  const deleted = courses.splice(index, 1)[0]; // Remove 1 item at index
-  writeCourses(courses);
-
-  res.json({ message: "Course deleted successfully", course: deleted });
 });
 
-app.get("/stats", (req, res) => {
-  const courses = readCourses();
+// DELETE course
+app.delete("/api/courses/:id", (req, res) => {
+  try {
+    const courseId = parseInt(req.params.id);
+    const courses = loadCourses();
+    const courseIndex = courses.findIndex((c) => c.id === courseId);
 
-  // Count courses in each status bucket
-  const stats = {
-    total: courses.length,
-    notStarted: courses.filter((c) => c.status === "Not Started").length,
-    inProgress: courses.filter((c) => c.status === "In Progress").length,
-    completed: courses.filter((c) => c.status === "Completed").length,
-  };
+    if (courseIndex === -1) {
+      return res.status(404).json({
+        success: false,
+        error: `Course with ID ${courseId} not found`,
+      });
+    }
 
-  // Calculate completion percentage (avoid dividing by zero)
-  stats.completionRate =
-    stats.total > 0
-      ? `${Math.round((stats.completed / stats.total) * 100)}%`
-      : "0%";
+    const deletedCourse = courses.splice(courseIndex, 1)[0];
 
-  res.json(stats);
-});
-
-// ── GET /api/courses/search?q=term ────────────────────────────────────────────
-// Searches courses by name or description
-// Example: /api/courses/search?q=python
-app.get("/courses/search", (req, res) => {
-  const { q } = req.query;
-
-  if (!q || q.trim() === "") {
-    return res.status(400).json({ error: "Search term 'q' is required" });
+    if (saveCourses(courses)) {
+      res.status(200).json({
+        success: true,
+        message: "Course deleted successfully",
+        deleted_course: deletedCourse,
+      });
+    } else {
+      res.status(500).json({
+        success: false,
+        error: "Failed to save changes",
+      });
+    }
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      error: `Failed to delete course: ${error.message}`,
+    });
   }
-
-  const courses = readCourses();
-  const term = q.toLowerCase().trim();
-
-  const results = courses.filter(
-    (c) =>
-      c.name.toLowerCase().includes(term) ||
-      c.description.toLowerCase().includes(term),
-  );
-
-  res.json({
-    query: q,
-    total: results.length,
-    courses: results,
-  });
 });
 
-console.log("Test rebase");
+// Start the server
 app.listen(PORT, () => {
-  console.log(`
-    ╔══════════════════════════════════════╗
-    ║        CodeCraftHub is live!         ║
-    ╚══════════════════════════════════════╝
-    → Local:  http://localhost:${PORT}
-    → Data:   ${DATA_FILE}
-   
-    Available endpoints:
-      GET    /courses            — list all courses
-      GET    /courses?status=... — filter by status
-      GET    /courses/:id        — get one course
-      POST   /courses            — add a new course
-      PUT    /courses/:id        — replace a course
-      PATCH  /courses/:id        — update course fields
-      DELETE /courses/:id        — remove a course
-      GET    /stats              — view learning progress
-    `);
+  console.log("=".repeat(60));
+  console.log("CodeCraftHub API is starting...");
+  console.log("=".repeat(60));
+  console.log(`Data will be stored in: ${path.resolve(DATA_FILE)}`);
+  console.log(`API is available at: http://localhost:${PORT}`);
+  console.log("=".repeat(60));
+  console.log("\nPress CTRL+C to stop the server\n");
 });
