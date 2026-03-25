@@ -1,0 +1,13 @@
+{
+  "dependencies": {
+    "express": "^5.2.1"
+  },
+  "scripts": {
+    "backend": "nodemon app.js",
+    "build": "tsc",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
